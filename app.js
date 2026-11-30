@@ -53,13 +53,15 @@
   // la libreria SRD è in italiano; il testo inglese originale è in x.en e si può scegliere nelle impostazioni
   if (S.settings.srdLang === "en") SRD.adversaries.concat(SRD.environments).forEach((x) => { if (x.en) { const it = { name: x.name }; Object.assign(x, x.en); x.en = Object.assign({}, x.en, { name: it.name }); } });
   const altName = (x) => (x && x.en && x.en.name && x.en.name !== x.name ? x.en.name : "");
-  const findText = (x) => (x.name + " " + altName(x) + " " + (x.desc || "")).toLowerCase();
+  const findText = (x) => (x.name + " " + altName(x) + " " + (x.desc || "") + " " + (x.srd ? "" : x.source || "")).toLowerCase();
   const libOn = () => !S.settings.srdOff;
   const allAdv = (c) => libOn() ? c.bestiary.concat(SRD.adversaries) : c.bestiary;
   const allEnv = (c) => libOn() ? c.environments.concat(SRD.environments) : c.environments;
   const findAdv = (c, id) => c.bestiary.find((x) => x.id === id) || SRD.adversaries.find((x) => x.id === id);
   const findEnv = (c, id) => c.environments.find((x) => x.id === id) || SRD.environments.find((x) => x.id === id);
   const SOURCES = [["", "Tutte le fonti"], ["camp", "Solo campagna"], ["Manuale base", "Manuale base (SRD)"], ["SRD 2.0 (espansioni)", "SRD 2.0 · espansioni"]];
+  // fonti: oltre a quelle fisse, ogni fonte usata da avversari e ambienti della campagna (es. i pacchetti importati)
+  const srcList = (c) => SOURCES.concat([...new Set((c ? c.bestiary.concat(c.environments) : []).map((x) => x.source).filter((s) => s && !SOURCES.some(([v]) => v === s)))].sort((a, b) => a.localeCompare(b)).map((s) => [s, s]));
   const srcOk = (x, f) => !f || (f === "camp" ? !x.srd : x.source === f);
 
   function newCampaign(name, frame, pack) {
@@ -733,9 +735,9 @@
         <div class="filters">
           <input type="search" placeholder="Cerca" value="${esc(filters.envQ)}" data-a="filter" data-k="envQ">
           <select data-a="filter" data-k="envTier"><option value="">Tutti i ranghi</option>${[1, 2, 3, 4].map((t) => `<option ${filters.envTier == t ? "selected" : ""}>${t}</option>`).join("")}</select>
-          <select data-a="filter" data-k="envSrc">${SOURCES.map(([v, t]) => `<option value="${esc(v)}" ${filters.envSrc === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+          <select data-a="filter" data-k="envSrc">${srcList(c).map(([v, t]) => `<option value="${esc(v)}" ${filters.envSrc === v ? "selected" : ""}>${t}</option>`).join("")}</select>
         </div>
-        ${envs.length ? `<div class="list">${envs.map((e) => `<button class="listrow" data-a="viewEnv" data-id="${e.id}"><div><b>${esc(e.name)}</b><div class="sub">${esc(e.type)} · Rango ${esc(e.tier)} · Diff. ${esc(e.difficulty)} · ${e.srd ? esc(e.source) : "Campagna"}</div></div><span class="chev">›</span></button>`).join("")}</div>`
+        ${envs.length ? `<div class="list">${envs.map((e) => `<button class="listrow" data-a="viewEnv" data-id="${e.id}"><div><b>${esc(e.name)}</b><div class="sub">${esc(e.type)} · Rango ${esc(e.tier)} · Diff. ${esc(e.difficulty)} · ${esc(e.source || "Campagna")}</div></div><span class="chev">›</span></button>`).join("")}</div>`
         : empty("Nessun ambiente", "Crea luoghi, eventi e attraversamenti con le loro caratteristiche, o cambia i filtri.", "")}`;
     }
     if (sub === "tabelle") {
@@ -751,10 +753,10 @@
         <input type="search" placeholder="Cerca" value="${esc(filters.bestQ)}" data-a="filter" data-k="bestQ">
         <select data-a="filter" data-k="bestTier"><option value="">Tutti i ranghi</option>${[1, 2, 3, 4].map((t) => `<option ${filters.bestTier == t ? "selected" : ""}>${t}</option>`).join("")}</select>
         <select data-a="filter" data-k="bestRole"><option value="">Tutti i ruoli</option>${ROLES.map((r) => `<option ${filters.bestRole === r ? "selected" : ""}>${r}</option>`).join("")}</select>
-        <select data-a="filter" data-k="bestSrc">${SOURCES.map(([v, t]) => `<option value="${esc(v)}" ${filters.bestSrc === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+        <select data-a="filter" data-k="bestSrc">${srcList(c).map(([v, t]) => `<option value="${esc(v)}" ${filters.bestSrc === v ? "selected" : ""}>${t}</option>`).join("")}</select>
       </div>
       <p class="sub count">${list.length} avversari</p>
-      ${list.length ? `<div class="list">${list.map((a) => `<button class="listrow" data-a="viewAdv" data-id="${a.id}"><div><b>${esc(a.name)}</b><div class="sub">${esc(a.role)} · Rango ${esc(a.tier)} · Diff. ${esc(a.difficulty)} · ${esc(a.hp)} PF${a.umbra ? " · Umbra" : ""}${a.srd ? "" : " · ★ campagna"}</div></div><span class="chev">›</span></button>`).join("")}</div>`
+      ${list.length ? `<div class="list">${list.map((a) => `<button class="listrow" data-a="viewAdv" data-id="${a.id}"><div><b>${esc(a.name)}</b><div class="sub">${esc(a.role)} · Rango ${esc(a.tier)} · Diff. ${esc(a.difficulty)} · ${esc(a.hp)} PF${a.umbra ? " · Umbra" : ""}${a.srd ? "" : " · ★ " + esc(a.source || "campagna")}</div></div><span class="chev">›</span></button>`).join("")}</div>`
       : allAdv(c).length ? empty("Nessun risultato", "Prova a cambiare i filtri.", "") : empty("Bestiario vuoto", "Crea i tuoi avversari o importa un pacchetto dal menu.", `<button class="btn" data-a="newAdv">Crea un avversario</button>`)}`;
   }
 
@@ -1039,7 +1041,7 @@
     if (!allAdv(c).length) return toast("Il bestiario è vuoto");
     const rows = allAdv(c).slice().sort((x, y) => (x.tier - y.tier) || x.name.localeCompare(y.name));
     openModal(title, `<input type="search" id="pickQ" placeholder="Cerca" class="search">
-      <div class="list" id="pickList">${rows.map((a) => `<button class="listrow" data-a="pick" data-id="${a.id}" data-name="${esc(findText(a))}"><div><b>${esc(a.name)}</b><div class="sub">${esc(a.role)} · Rango ${esc(a.tier)} · ${a.srd ? esc(a.source) : "Campagna"}</div></div><span class="chev">+</span></button>`).join("")}</div>`);
+      <div class="list" id="pickList">${rows.map((a) => `<button class="listrow" data-a="pick" data-id="${a.id}" data-name="${esc(findText(a))}"><div><b>${esc(a.name)}</b><div class="sub">${esc(a.role)} · Rango ${esc(a.tier)} · ${esc(a.source || "Campagna")}</div></div><span class="chev">+</span></button>`).join("")}</div>`);
     pickAdversary.cb = onPick;
     $("#pickQ").addEventListener("input", (e) => { const q = e.target.value.toLowerCase(); $$("#pickList .listrow").forEach((r) => { r.hidden = q && !r.dataset.name.includes(q); }); });
   }
@@ -2734,7 +2736,7 @@
     encOpen: (el) => { closeModal(); go("scontro", "crea/" + el.dataset.id); },
     encGenerate: () => { const c = C();
       openModal("Genera una bozza", `<p class="sub">Riempie il budget di Punti Battaglia con avversari del rango scelto. Poi puoi rifinire tutto a mano.</p>
-        <div class="three">${field("PG", "party", c.pcs.length || 4, "number")}${select("Rango", "tier", partyTierOf(c), [1, 2, 3, 4])}${select("Fonte", "src", "", SOURCES)}</div>
+        <div class="three">${field("PG", "party", c.pcs.length || 4, "number")}${select("Rango", "tier", partyTierOf(c), [1, 2, 3, 4])}${select("Fonte", "src", "", srcList(c))}</div>
         ${select("Stile", "style", "equilibrato", Object.entries(STYLES))}
         ${field("Tema (facoltativo)", "theme", "", "text", 'placeholder="demone, non morto, bandito, drago…"')}`,
         { saveLabel: "Genera", focus: false, onSave: () => { const f = form(); const e = newEncounter(c, "Scontro generato");
@@ -2744,7 +2746,7 @@
           if (f.theme) e.name = "Scontro: " + f.theme; save(); closeModal(); go("scontro", "crea/" + e.id); toast(f.theme && !generatePlan.themed ? "Nessun avversario a tema: bozza generica" : "Bozza generata"); } }); },
     encFill: (el) => { const c = C(); const e = encOf(c, el.dataset.id);
       openModal("Riempi il budget", `<p class="sub">Aggiunge avversari del rango ${esc(e.partyTier)} finché il budget è pieno. Gli avversari già presenti vengono sostituiti; i rinforzi restano.</p>
-        ${select("Stile", "style", "equilibrato", Object.entries(STYLES))}${select("Fonte", "src", "", SOURCES)}${field("Tema (facoltativo)", "theme", "", "text", 'placeholder="demone, non morto, bandito…"')}`,
+        ${select("Stile", "style", "equilibrato", Object.entries(STYLES))}${select("Fonte", "src", "", srcList(c))}${field("Tema (facoltativo)", "theme", "", "text", 'placeholder="demone, non morto, bandito…"')}`,
         { saveLabel: "Riempi", focus: false, onSave: () => { const f = form(); const snap = JSON.stringify(e.items);
           const n = generatePlan(c, e, { tier: e.partyTier, src: f.src, style: f.style, theme: f.theme }); e.updated = Date.now(); save(); closeModal(); render();
           toast(!n ? "Nessun avversario adatto" : f.theme && !generatePlan.themed ? "Nessun avversario a tema: composizione generica" : "Composizione generata", n ? { label: "Annulla", run: () => { e.items = JSON.parse(snap); save(); render(); } } : null); } }); },
