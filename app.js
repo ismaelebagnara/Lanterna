@@ -1126,7 +1126,10 @@
   const TOK_KEY = "lanterna.tok";
   const SY = { busy: false, timer: null, err: "", conflicts: [], gis: null, client: null, pending: null };
   const syncCfg = () => { S.sync = S.sync || { on: false, clientId: "", base: {}, deleted: [], last: 0, device: "" }; S.sync.base = S.sync.base || {}; S.sync.deleted = S.sync.deleted || []; return S.sync; };
-  const syncOn = () => !!(S.sync && S.sync.on && S.sync.clientId);
+  // Sincronizzazione con Drive disattivata: i dati passano da un dispositivo all'altro con il file di trasferimento.
+  // Il codice resta qui sotto, spento, nel caso serva di nuovo (basta rimettere SYNC_ENABLED = true).
+  const SYNC_ENABLED = false;
+  const syncOn = () => SYNC_ENABLED && !!(S.sync && S.sync.on && S.sync.clientId);
   const deviceName = () => syncCfg().device || (/iphone|ipad/i.test(navigator.userAgent) ? "iPhone/iPad" : /android/i.test(navigator.userAgent) ? (/mobile/i.test(navigator.userAgent) ? "Telefono Android" : "Tablet Android") : "Computer");
   function getTok() { try { const t = JSON.parse(localStorage.getItem(TOK_KEY) || "null"); return t && t.exp > Date.now() + 60e3 ? t.t : null; } catch (_) { return null; } }
   function setTok(t, sec) { try { if (t) localStorage.setItem(TOK_KEY, JSON.stringify({ t, exp: Date.now() + (sec || 3600) * 1000 })); else localStorage.removeItem(TOK_KEY); } catch (_) {} }
@@ -1299,6 +1302,7 @@
     await syncNow({ verbose: verbose !== false });
   }
   function syncPanel() {
+    if (!SYNC_ENABLED) return "";
     const cfg = syncCfg();
     const last = cfg.last ? new Date(cfg.last).toLocaleString("it-IT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "mai";
     return `<h4>Più dispositivi</h4>
@@ -1326,9 +1330,9 @@
       <button class="btn" data-a="newCampaign">+ Nuova campagna</button>
       <h4>Contenuti</h4>
       ${window.UMBRA_PACK ? `<button class="btn ghost" data-a="importPack">Importa il pacchetto Era di Umbra (homebrew)</button>` : ""}
-      <h4>Backup</h4>
-      <p class="sub">I dati sono salvati solo su questo dispositivo. Esporta un backup ogni tanto: se cancelli i dati del browser o cambi telefono, è l'unico modo per non perderli.</p>
-      <div class="row gap wrap"><button class="btn" data-a="exportAll">Esporta tutto</button><button class="btn ghost" data-a="exportCamp">Esporta questa campagna</button><button class="btn ghost" data-a="importFile">Importa backup</button></div>
+      <h4>Trasferimento e backup</h4>
+      <p class="sub">I dati restano solo su questo dispositivo. Per portarli su un altro, per esempio dal computer al telefono, crea il file di trasferimento qui e aprilo dall'altro dispositivo con «Importa». Lo stesso file è anche il tuo backup: fanne uno ogni tanto.</p>
+      <div class="row gap wrap"><button class="btn" data-a="xferOut">Crea il file di trasferimento</button><button class="btn ghost" data-a="importFile">Importa</button><button class="btn ghost" data-a="exportCamp">Esporta solo questa campagna</button></div>
       ${syncPanel()}
       <h4>Regole e contenuti</h4>
       ${check("Regola opzionale: danno pari al doppio della soglia Grave segna 4 PF", "massive", S.settings.massive)}
@@ -1368,7 +1372,98 @@
   const slug = (s) => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "campagna";
   const today = () => new Date().toISOString().slice(0, 10);
 
+  // ---------------------------------------------------------------- trasferimento tra dispositivi
+  // Un file solo con tutto: campagne, impostazioni e mappe (immagine intera, miniatura, segni e nebbia).
+  const XFER = "lanterna-trasferimento";
+  const fmtSize = (n) => n > 1e6 ? (n / 1e6).toLocaleString("it-IT", { maximumFractionDigits: 1 }) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
+  const blobToData = (b) => new Promise((res, rej) => { if (!b) return res(null); const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
+  function dataToBlob(u) {
+    if (!u) return null; const i = u.indexOf(","); const type = (u.slice(5, i).split(";")[0]) || "application/octet-stream";
+    const bin = atob(u.slice(i + 1)); const a = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) a[k] = bin.charCodeAt(k);
+    return new Blob([a], { type });
+  }
+  function stateForExport() { const st = clone(S); delete st.sync; return st; }
+  async function xferOut() {
+    if (!mapsLoaded) await loadMaps();
+    let mapBytes = 0; for (const m of MAPS) { try { const b = await idbGet("blobs", m.id); mapBytes += (b ? b.size : 0) + (m.thumb ? m.thumb.size : 0); } catch (_) {} }
+    const nC = Object.keys(S.campaigns).length; const campBytes = JSON.stringify(stateForExport()).length;
+    openModal("File di trasferimento", `<p>${nC} ${nC === 1 ? "campagna" : "campagne"}${MAPS.length ? ` e ${MAPS.length} ${MAPS.length === 1 ? "mappa" : "mappe"}` : ""}, con le impostazioni.</p>
+      <ol class="sub steps"><li>Crea il file qui.</li><li>Mandalo all'altro dispositivo come preferisci: WhatsApp o Telegram a te stesso, email, Drive, cavo USB.</li><li>Sull'altro dispositivo apri Lanterna e premi «Importa» (nel menu, oppure «Ripristina da un backup» se è appena installata), poi scegli il file.</li></ol>
+      ${MAPS.length ? `<p class="sub">Con le mappe il file pesa circa ${fmtSize(mapBytes * 1.37 + campBytes)}; senza, ${fmtSize(campBytes)}.</p>` : ""}`,
+      { focus: false, extra: `${MAPS.length ? `<button class="btn ghost" data-a="xferMake" data-maps="0">Solo campagne</button>` : ""}<button class="btn primary" data-a="xferMake" data-maps="1">${MAPS.length ? "Tutto, mappe comprese" : "Crea il file"}</button>` });
+  }
+  async function xferMake(withMaps) {
+    toast(withMaps && MAPS.length ? "Preparo il file con le mappe…" : "Preparo il file…");
+    const st = stateForExport();
+    const head = { kind: XFER, v: 1, created: Date.now(), from: deviceName(), campaigns: Object.values(st.campaigns).map((c) => c.name), state: st };
+    const parts = [JSON.stringify(head).slice(0, -1), ',"maps":['];
+    let n = 0;
+    if (withMaps) for (const m of MAPS) {
+      let img = null; try { img = await blobToData(await idbGet("blobs", m.id)); } catch (_) {}
+      if (!img) continue;
+      const meta = Object.assign({}, m); delete meta.thumb;
+      parts.push((n++ ? "," : "") + JSON.stringify({ meta, thumb: await blobToData(m.thumb), img }));
+    }
+    parts.push("]}");
+    const name = `lanterna-${slug(deviceName())}-${today()}.json`;
+    const file = new File(parts, name, { type: "application/json" });
+    closeModal();
+    // sul telefono si può mandare direttamente con il menu Condividi; altrove si scarica
+    if (navigator.canShare && /android|iphone|ipad/i.test(navigator.userAgent)) {
+      try { if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: "Lanterna" }); toast("File pronto"); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+    }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    toast(`Scaricato «${name}» (${fmtSize(file.size)}${n ? `, ${n} mappe` : ""})`);
+  }
+  function xferIn(obj) {
+    const st = obj.state || {}; const camps = Object.values(st.campaigns || {}); const maps = obj.maps || [];
+    const here = Object.keys(S.campaigns).length;
+    const when = obj.created ? new Date(obj.created).toLocaleString("it-IT", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "";
+    openModal("Importa da un altro dispositivo", `<p>Il file ${obj.from ? `viene da <b>${esc(obj.from)}</b>` : ""}${when ? ` ed è del ${esc(when)}` : ""}. Contiene ${camps.length} ${camps.length === 1 ? "campagna" : "campagne"}${maps.length ? ` e ${maps.length} ${maps.length === 1 ? "mappa" : "mappe"}` : ""}:</p>
+      <ul class="sub">${camps.map((c) => `<li>${esc(c.name)} · ${(c.pcs || []).length} PG · ${(c.sessions || []).length} sessioni</li>`).join("")}</ul>
+      ${here ? `<p class="sub"><b>Sostituisci</b> cancella le ${here} campagne e le mappe di questo dispositivo e mette quelle del file: usalo per passare a un nuovo dispositivo. <b>Aggiungi</b> tiene tutto e aggiunge solo le campagne e le mappe che qui mancano.</p>` : ""}`,
+      { focus: false, extra: here ? `<button class="btn ghost" data-a="xferAdd">Aggiungi</button><button class="btn primary" data-a="xferReplace">Sostituisci</button>` : `<button class="btn primary" data-a="xferReplace">Importa tutto</button>` });
+    const putMaps = async (only) => {
+      let k = 0;
+      for (const x of maps) {
+        if (!x || !x.meta || !x.img || (only && !only(x.meta))) continue;
+        const m = Object.assign({}, x.meta, { thumb: dataToBlob(x.thumb) });
+        await idbPut("blobs", dataToBlob(x.img), m.id); await idbPut("maps", m); k++;
+      }
+      return k;
+    };
+    A.xferReplace = async () => {
+      if (here && !confirm(`Sostituire le ${here} campagne e tutte le mappe di questo dispositivo con quelle del file?`)) return;
+      closeModal(); toast("Importo…");
+      try {
+        const keep = S.settings || {};
+        S = migrate(Object.assign(blank(), st)); delete S.sync;
+        // impostazioni legate a questo dispositivo: restano quelle di qui
+        ["wake", "big"].forEach((k) => { if (k in keep) S.settings[k] = keep[k]; });
+        if (!S.activeId || !S.campaigns[S.activeId]) S.activeId = Object.keys(S.campaigns)[0] || null;
+        await idbClear("maps"); await idbClear("blobs");
+        const k = await putMaps();
+        save(true); toast(`Fatto: ${camps.length} ${camps.length === 1 ? "campagna" : "campagne"}${k ? ` e ${k} ${k === 1 ? "mappa" : "mappe"}` : ""}. Ricarico…`);
+        setTimeout(() => { location.hash = ""; location.reload(); }, 900);
+      } catch (e) { toast("Import non riuscito: " + e.message); }
+    };
+    A.xferAdd = async () => {
+      closeModal(); toast("Importo…");
+      try {
+        if (!mapsLoaded) await loadMaps();
+        const tmp = migrate({ campaigns: clone(st.campaigns || {}) }); let added = 0, skipped = 0;
+        Object.values(tmp.campaigns).forEach((c) => { if (S.campaigns[c.id]) { skipped++; return; } S.campaigns[c.id] = c; added++; });
+        if (!S.activeId || !S.campaigns[S.activeId]) S.activeId = Object.keys(S.campaigns)[0];
+        const k = await putMaps((m) => !mapById(m.id));
+        save(true); await loadMaps(); render();
+        toast(`${added} ${added === 1 ? "campagna aggiunta" : "campagne aggiunte"}${skipped ? `, ${skipped} già presenti (saltate)` : ""}${k ? `, ${k} ${k === 1 ? "mappa" : "mappe"}` : ""}`);
+      } catch (e) { toast("Import non riuscito: " + e.message); }
+    };
+  }
+
   function importData(obj) {
+    if (obj && obj.kind === XFER && obj.state) { xferIn(obj); return; }
     if (obj && obj.campaigns) {
       migrate(obj); let n = 0;
       Object.values(obj.campaigns).forEach((c) => { if (S.campaigns[c.id]) c.id = uid(); S.campaigns[c.id] = c; n++; });
@@ -2628,7 +2723,9 @@
       try { const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map((r) => r.unregister())); } catch (_) {}
       setTimeout(() => location.reload(), 400); },
     importPack: () => { const n = importPack(C()); save(); closeModal(); render(); toast(n ? `${n} elementi aggiunti` : "Già tutto presente"); },
-    exportAll: () => download(`lanterna-backup-${today()}.json`, S),
+    exportAll: () => download(`lanterna-backup-${today()}.json`, stateForExport()),
+    xferOut: () => xferOut(),
+    xferMake: (el) => xferMake(el.dataset.maps === "1"),
     exportCamp: () => { const c = C(); download(`lanterna-${slug(c.name)}-${today()}.json`, { kind: "lanterna-campaign", version: 1, campaign: c }); },
     importFile: () => $("#fileIn").click(),
 

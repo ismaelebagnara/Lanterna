@@ -75,42 +75,30 @@ Serve solo per sfogliare e cercare la raccolta di mappe dentro l'app. Senza chia
 2. Menu → **API e servizi** → **Libreria**: cerca **Google Drive API** e premi **Abilita**.
 3. **API e servizi** → **Credenziali** → **Crea credenziali** → **Chiave API**. Copia la chiave (inizia con `AIza`).
 4. Apri la chiave e proteggila: in **Restrizioni delle applicazioni** scegli **Referrer HTTP (siti web)** e aggiungi `https://TUONOME.github.io/*`; in **Restrizioni API** scegli solo **Google Drive API**. Salva.
-5. In Lanterna: **Mappe** → **Raccolta** → **Inserisci la chiave API**. La chiave resta sul telefono (e, se usi la sincronizzazione, nella cartella nascosta del tuo Drive).
+5. In Lanterna: **Mappe** → **Raccolta** → **Inserisci la chiave API**. La chiave resta sul telefono (e nel file di trasferimento, se lo crei: non mandarlo a nessuno).
 6. La prima volta premi **Crea l'indice**: legge l'elenco di tutte le cartelle (qualche minuto con migliaia di file) e da lì la ricerca è istantanea. Rifallo solo se il venditore aggiunge mappe.
 
 La chiave funziona perché le cartelle del pacchetto sono condivise con "chiunque abbia il link". Se un giorno il venditore le rende private, la ricerca smette di funzionare, ma le mappe già salvate tra le tue restano.
 
-## Più dispositivi: sincronizzazione con Google Drive (facoltativa, gratis)
+## Passare a un altro dispositivo (e backup)
 
-Le campagne restano uguali su telefono, tablet e computer. L'app le salva in una cartella **nascosta** del tuo Drive, che può leggere solo Lanterna: non vede gli altri tuoi file, e tu non la vedi tra i file di Drive. Si sincronizzano le campagne, le mappe salvate (immagini, segni e nebbia), la mappa del mondo, la Raccolta collegata e la chiave API. Restano su ogni dispositivo solo l'indice di ricerca della Raccolta (premi «Crea l'indice» sul nuovo dispositivo) e le preferenze.
+Non c'è sincronizzazione automatica: per portare tutto da un dispositivo a un altro, per esempio dal computer al telefono, si usa un file.
 
-Serve un "ID client OAuth", da creare una volta sola nello stesso progetto Google Cloud della chiave API:
+1. Sul dispositivo che ha i dati: menu (tocca il nome della campagna in alto) → **Crea il file di trasferimento** → **Tutto, mappe comprese**. Il file contiene campagne, impostazioni (Raccolta e chiave API comprese) e mappe con immagini, segni e nebbia. Sul computer si scarica; sul telefono si apre il menu Condividi.
+2. Manda il file all'altro dispositivo come preferisci: WhatsApp o Telegram a te stesso, email, Drive, cavo USB.
+3. Sull'altro dispositivo apri Lanterna:
+   - se è appena installata premi **Ripristina da un backup** e scegli il file, poi **Importa tutto**;
+   - se ha già dei dati: menu → **Importa** → scegli il file. **Sostituisci** cancella quello che c'è e mette il contenuto del file; **Aggiungi** tiene tutto e aggiunge solo le campagne e le mappe che mancano.
 
-1. Vai su **console.cloud.google.com** e scegli il progetto della chiave API.
-2. **API e servizi → Libreria**: controlla che **Google Drive API** sia attivata.
-3. **API e servizi → Schermata consenso OAuth** (o "Google Auth Platform"): tipo **Esterno**, nome app "Lanterna", la tua email come contatto. Nella sezione **Utenti di prova** (Pubblico/Audience) aggiungi la tua email Gmail, e quella di chiunque altro userà la sincronizzazione. Non serve pubblicare l'app.
-4. **API e servizi → Credenziali → Crea credenziali → ID client OAuth**:
-   - Tipo di applicazione: **Applicazione web**.
-   - **Origini JavaScript autorizzate**: `https://ismaelebagnara.github.io` (solo il dominio, senza `/Lanterna/` e senza barra finale).
-   - Non servono URI di reindirizzamento.
-5. Copia l'**ID client** (finisce con `.apps.googleusercontent.com`). Non è un segreto: identifica solo l'app.
-6. In Lanterna: menu → **Più dispositivi** → incolla l'ID → **Accedi con Google e sincronizza**. Google dirà che l'app "non è verificata": tocca **Continua**, è la tua.
-7. Ripeti il punto 6 su ogni dispositivo.
+Resta da rifare sul nuovo dispositivo solo l'indice di ricerca della Raccolta («Crea l'indice»), oltre alle preferenze «schermo acceso» e «testo più grande».
 
-Come funziona poi:
-- Quando apri l'app scarica le novità; quando modifichi qualcosa, salva su Drive dopo qualche secondo.
-- La **nuvola** in alto mostra lo stato: verde = sincronizzato, gialla = tocca per riconnetterti (l'accesso di Google dura un'ora; quando scade basta un tocco), rossa = c'è un problema o una scelta da fare. Durante una sessione la nuvola verde si nasconde per fare spazio.
-- Se la stessa campagna è stata modificata su due dispositivi prima di sincronizzarsi, l'app chiede quale tenere (o tiene entrambe come copie). Niente viene sovrascritto in silenzio.
-- Se elimini una campagna, sugli altri dispositivi ti chiede se eliminarla anche lì. Una mappa eliminata sparisce da tutti i dispositivi.
-- Le mappe occupano spazio nel tuo Drive (i 15 GB gratuiti): la prima sincronizzazione con tante mappe può richiedere qualche minuto.
+Lo stesso file è anche il **backup**: i dati restano solo sul dispositivo, quindi se cancelli i dati di Chrome li perdi. Creane uno ogni tanto e conservalo. Funzionano ancora anche i vecchi backup creati con «Esporta tutto».
+
+La vecchia sincronizzazione con Google Drive è spenta: il codice è ancora in `app.js`, disattivato da `SYNC_ENABLED = false`.
 
 ## Attenzione ai segreti
 
-Il repository di GitHub Pages è pubblico: **non caricarci mai i file della tua campagna** (backup, pacchetti come `umbra-campagna-da-confermare.json` o `umbra-pacchetto-privato.json`, né `mappe-raccolta.json`, che contiene i link del pacchetto che hai comprato). Contengono i segreti per il GM. Importali direttamente dal telefono con "Importa backup".
-
-## Backup
-
-I dati restano solo sul telefono. Le immagini delle mappe non sono dentro il backup .json (sarebbe enorme): le originali restano su Drive o nella tua galleria. Se cancelli i dati di Chrome o cambi dispositivo li perdi, quindi ogni tanto apri il menu (tocca il nome della campagna in alto) → **Esporta tutto**, e conserva il file .json. Con **Importa backup** lo ripristini, anche su un altro telefono.
+Il repository di GitHub Pages è pubblico: **non caricarci mai i file della tua campagna** (backup, pacchetti come `umbra-campagna-da-confermare.json` o `umbra-pacchetto-privato.json`, né `mappe-raccolta.json`, che contiene i link del pacchetto che hai comprato). Contengono i segreti per il GM. Importali direttamente dal telefono con «Importa».
 
 ## Aggiornare l'app
 
