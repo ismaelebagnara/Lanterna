@@ -53,7 +53,9 @@
   // la libreria SRD è in italiano; il testo inglese originale è in x.en e si può scegliere nelle impostazioni
   if (S.settings.srdLang === "en") SRD.adversaries.concat(SRD.environments).forEach((x) => { if (x.en) { const it = { name: x.name }; Object.assign(x, x.en); x.en = Object.assign({}, x.en, { name: it.name }); } });
   const altName = (x) => (x && x.en && x.en.name && x.en.name !== x.name ? x.en.name : "");
-  const findText = (x) => (x.name + " " + altName(x) + " " + (x.desc || "") + " " + (x.srd ? "" : x.source || "")).toLowerCase();
+  // minuscole e senza accenti: "piu" trova "più", "citta" trova "città"
+  const norm = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const findText = (x) => norm([x.name, altName(x), x.desc, x.srd ? "" : x.source, x.type, (x.features || []).map((f) => f.name).join(" ")].join(" "));
   const libOn = () => !S.settings.srdOff;
   const allAdv = (c) => libOn() ? c.bestiary.concat(SRD.adversaries) : c.bestiary;
   const allEnv = (c) => libOn() ? c.environments.concat(SRD.environments) : c.environments;
@@ -63,6 +65,13 @@
   // fonti: oltre a quelle fisse, ogni fonte usata da avversari e ambienti della campagna (es. i pacchetti importati)
   const srcList = (c) => SOURCES.concat([...new Set((c ? c.bestiary.concat(c.environments) : []).map((x) => x.source).filter((s) => s && !SOURCES.some(([v]) => v === s)))].sort((a, b) => a.localeCompare(b)).map((s) => [s, s]));
   const srcOk = (x, f) => !f || (f === "camp" ? !x.srd : x.source === f);
+  const UMBRA_OPTS = [["", "Umbra: tutti"], ["si", "Solo Toccati dall'Umbra"], ["no", "Senza Umbra"]];
+  const optsHtml = (list, cur) => list.map(([v, t]) => `<option value="${esc(v)}" ${String(cur ?? "") === String(v) ? "selected" : ""}>${esc(t)}</option>`).join("");
+  const tierOpts = (cur) => optsHtml([["", "Tutti i ranghi"]].concat([1, 2, 3, 4].map((t) => [String(t), "Rango " + t])), cur);
+  const roleOpts = (cur) => optsHtml([["", "Tutti i ruoli"]].concat(ROLES.map((r) => [r, r])), cur);
+  // f = { q (già normalizzata), tier, role, src, umbra }
+  const advOk = (a, f) => (!f.q || findText(a).includes(f.q)) && (!f.tier || String(a.tier) === String(f.tier)) && (!f.role || a.role === f.role) && srcOk(a, f.src) && (!f.umbra || (f.umbra === "si" ? !!a.umbra : !a.umbra));
+  const byTierName = (x, y) => (num(x.tier) - num(y.tier)) || x.name.localeCompare(y.name);
 
   function newCampaign(name, frame, pack) {
     const c = {
@@ -354,8 +363,17 @@
   function route() { const h = (location.hash || "#/tavolo").slice(2).split("/"); return { tab: h[0] || "tavolo", sub: h[1] || "", id: h[2] || "" }; }
   function go(tab, sub) { const h = "#/" + tab + (sub ? "/" + sub : ""); if (ignorePop) pendingHash = h; else location.hash = h; }
 
-  const filters = { bestQ: "", bestTier: "", bestRole: "", bestSrc: "", envQ: "", envTier: "", envSrc: "", worldQ: "", worldKind: "", encStatus: "", revSrc: "", mapQ: "", mapCat: "", drvQ: "", drvQ2: "", drvCat: "", drvGrid: false, drvLimit: 60 };
+  const filters = { bestQ: "", bestTier: "", bestRole: "", bestSrc: "", bestUmbra: "", envQ: "", envTier: "", envType: "", envSrc: "", worldQ: "", worldKind: "", encStatus: "", revSrc: "", mapQ: "", mapCat: "", drvQ: "", drvQ2: "", drvCat: "", drvGrid: false, drvLimit: 60 };
 
+  const viewOf = (tab) => ({ tavolo: viewTable, scontro: viewCombat, bestiario: viewBestiary, mondo: viewWorld, mappe: viewMaps, diario: viewJournal }[tab] || viewTable);
+  // Mentre si scrive in una ricerca aggiorna solo i risultati ([data-res]) e lascia stare il campo:
+  // ricostruirlo a ogni lettera rompe la tastiera di Android, che compone la parola e la riscrive duplicata.
+  function refreshResults() {
+    const c = C(); const res = $("#main [data-res]"); if (!c || !res) return false;
+    const r = route(); const tmp = document.createElement("div"); tmp.innerHTML = viewOf(r.tab)(c, r.sub, r.id);
+    const nr = $("[data-res]", tmp); if (!nr) return false;
+    res.innerHTML = nr.innerHTML; return true;
+  }
   function render() {
     const y = window.scrollY;
     const c = C();
@@ -367,7 +385,7 @@
     if (!c) { main.innerHTML = viewWelcome(); $("#fab").hidden = true; return; }
     $("#fab").hidden = false;
     const r = route();
-    const V = { tavolo: viewTable, scontro: viewCombat, bestiario: viewBestiary, mondo: viewWorld, mappe: viewMaps, diario: viewJournal }[r.tab] || viewTable;
+    const V = viewOf(r.tab);
     main.innerHTML = V(c, r.sub, r.id); if (r.tab === "mondo" && r.sub === "mappa") atlasMount(); updateLiveUI(); syncUI(); $$("textarea.inl", main).forEach(autoGrow);
     window.scrollTo(0, y);
   }
@@ -679,21 +697,37 @@
     return e.items.length;
   }
 
-  function pickMany(title, tier, onAdd) {
-    const c = C(); if (!allAdv(c).length) return toast("Il bestiario è vuoto");
-    const counts = {};
-    openModal(title, `<div class="filters picker"><input type="search" id="pmQ" placeholder="Cerca">
-        <select id="pmT"><option value="">Tutti i ranghi</option>${[1, 2, 3, 4].map((t) => `<option ${t === num(tier) ? "selected" : ""}>${t}</option>`).join("")}</select>
-        <select id="pmR"><option value="">Tutti i ruoli</option>${ROLES.map((r) => `<option>${r}</option>`).join("")}</select></div>
-      <div class="list" id="pmList"></div>`, { focus: false, extra: `<button class="btn primary" data-a="closeModal">Fatto</button>` });
+  // filtri delle finestre di scelta: restano impostati tra un'apertura e l'altra
+  const PK = { q: "", tier: "", role: "", src: "", umbra: "" };
+  const PK_MAX = 120;
+  function pickerOpen(title, cls, rowHtml, extra) {
+    const c = C(); if (!allAdv(c).length) { toast("Il bestiario è vuoto"); return null; }
+    PK.q = "";
+    const hasUmbra = allAdv(c).some((a) => a.umbra);
+    openModal(title, `<div class="filters"><input type="search" id="pkQ" placeholder="Cerca nome, descrizione, capacità" autocomplete="off">
+        <select id="pkT">${tierOpts(PK.tier)}</select><select id="pkR">${roleOpts(PK.role)}</select>
+        <select id="pkS">${optsHtml(srcList(c), PK.src)}</select>${hasUmbra ? `<select id="pkU">${optsHtml(UMBRA_OPTS, PK.umbra)}</select>` : ""}</div>
+      <p class="sub count" id="pkN"></p><div class="list" id="pkList"></div>`, { focus: false, extra });
     const draw = () => {
-      const q = $("#pmQ").value.toLowerCase(), t = $("#pmT").value, r = $("#pmR").value;
-      const rows = allAdv(c).filter((a) => (!q || findText(a).includes(q)) && (!t || String(a.tier) === t) && (!r || a.role === r)).sort((x, y) => (x.tier - y.tier) || x.name.localeCompare(y.name)).slice(0, 80);
-      $("#pmList").innerHTML = rows.map((a) => `<button class="listrow mini" data-a="pmAdd" data-id="${a.id}"><div><b>${esc(a.name)}</b><div class="sub">${esc(a.role)} · Rango ${esc(a.tier)} · Diff. ${esc(a.difficulty)} · ${esc(a.hp)} PF${a.srd ? " · SRD" : ""}</div></div><span class="badge ${counts[a.id] ? "" : "zero"}">${counts[a.id] ? "+" + counts[a.id] : "+"}</span></button>`).join("") || `<p class="sub">Nessun avversario con questi filtri.</p>`;
+      const f = { q: norm(PK.q.trim()), tier: PK.tier, role: PK.role, src: PK.src, umbra: hasUmbra ? PK.umbra : "" };
+      const rows = allAdv(c).filter((a) => advOk(a, f)).sort(byTierName);
+      const on = [f.q, f.tier, f.role, f.src, f.umbra].filter(Boolean).length;
+      $("#pkN").innerHTML = `${rows.length} ${rows.length === 1 ? "avversario" : "avversari"}${rows.length > PK_MAX ? ` · ne mostro ${PK_MAX}, usa i filtri per restringere` : ""}${on ? ` · <button class="linkbtn" data-a="pkClear">Azzera filtri</button>` : ""}`;
+      $("#pkList").innerHTML = rows.slice(0, PK_MAX).map(rowHtml).join("") || `<p class="sub">Nessun avversario con questi filtri.</p>`;
     };
-    ["pmQ", "pmT", "pmR"].forEach((id) => $("#" + id).addEventListener(id === "pmQ" ? "input" : "change", draw));
-    pickMany.cb = (a) => { counts[a.id] = (counts[a.id] || 0) + 1; onAdd(a); draw(); };
+    const keys = { pkQ: "q", pkT: "tier", pkR: "role", pkS: "src", pkU: "umbra" };
+    Object.entries(keys).forEach(([id, k]) => { const n = $("#" + id); if (n) n.addEventListener(id === "pkQ" ? "input" : "change", () => { PK[k] = n.value; draw(); }); });
+    pickerOpen.reset = () => { Object.assign(PK, { q: "", tier: "", role: "", src: "", umbra: "" }); Object.keys(keys).forEach((id) => { const n = $("#" + id); if (n) n.value = ""; }); draw(); };
     draw();
+    return draw;
+  }
+  function pickMany(title, tier, onAdd) {
+    const counts = {};
+    if (tier) PK.tier = String(num(tier));
+    const draw = pickerOpen(title, "mini", (a) => `<button class="listrow mini" data-a="pmAdd" data-id="${a.id}"><div><b>${esc(a.name)}</b><div class="sub">${esc(a.role)} · Rango ${esc(a.tier)} · Diff. ${esc(a.difficulty)} · ${esc(a.hp)} PF${a.umbra ? " · Umbra" : ""}${a.srd ? " · SRD" : " · ★ " + esc(a.source || "campagna")}</div></div><span class="badge ${counts[a.id] ? "" : "zero"}">${counts[a.id] ? "+" + counts[a.id] : "+"}</span></button>`,
+      `<button class="btn primary" data-a="closeModal">Fatto</button>`);
+    if (!draw) return;
+    pickMany.cb = (a) => { counts[a.id] = (counts[a.id] || 0) + 1; onAdd(a); draw(); };
   }
   // ---- bestiario
   function statBlock(a, inModal) {
@@ -728,36 +762,41 @@
   function viewBestiary(c, sub) {
     const tabs = `<div class="segment"><button class="${!sub ? "on" : ""}" data-a="go" data-tab="bestiario">Avversari</button><button class="${sub === "ambienti" ? "on" : ""}" data-a="go" data-tab="bestiario" data-sub="ambienti">Ambienti</button><button class="${sub === "tabelle" ? "on" : ""}" data-a="go" data-tab="bestiario" data-sub="tabelle">Tabelle</button></div>`;
     if (sub === "ambienti") {
-      const eq = filters.envQ.toLowerCase();
-      const envs = allEnv(c).filter((e) => (!eq || findText(e).includes(eq)) && (!filters.envTier || String(e.tier) === filters.envTier) && srcOk(e, filters.envSrc))
-        .sort((x, y) => (x.tier - y.tier) || x.name.localeCompare(y.name));
+      const eq = norm(filters.envQ.trim());
+      const envs = allEnv(c).filter((e) => (!eq || findText(e).includes(eq)) && (!filters.envTier || String(e.tier) === filters.envTier) && (!filters.envType || e.type === filters.envType) && srcOk(e, filters.envSrc))
+        .sort(byTierName);
+      const on = [eq, filters.envTier, filters.envType, filters.envSrc].filter(Boolean).length;
       return tabs + `<div class="sechead"><h2>Ambienti</h2><button class="btn small" data-a="newEnv">+ Nuovo</button></div>
         <div class="filters">
           <input type="search" placeholder="Cerca" value="${esc(filters.envQ)}" data-a="filter" data-k="envQ">
-          <select data-a="filter" data-k="envTier"><option value="">Tutti i ranghi</option>${[1, 2, 3, 4].map((t) => `<option ${filters.envTier == t ? "selected" : ""}>${t}</option>`).join("")}</select>
-          <select data-a="filter" data-k="envSrc">${srcList(c).map(([v, t]) => `<option value="${esc(v)}" ${filters.envSrc === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+          <select data-a="filter" data-k="envTier">${tierOpts(filters.envTier)}</select>
+          <select data-a="filter" data-k="envType">${optsHtml([["", "Tutti i tipi"]].concat(ENV_TYPES.concat([...new Set(allEnv(c).map((e) => e.type).filter((t) => t && !ENV_TYPES.includes(t)))]).map((t) => [t, t])), filters.envType)}</select>
+          <select data-a="filter" data-k="envSrc">${optsHtml(srcList(c), filters.envSrc)}</select>
         </div>
+        <div data-res><p class="sub count">${envs.length} ${envs.length === 1 ? "ambiente" : "ambienti"}${on ? ` · <button class="linkbtn" data-a="clearFilters" data-g="env">Azzera filtri</button>` : ""}</p>
         ${envs.length ? `<div class="list">${envs.map((e) => `<button class="listrow" data-a="viewEnv" data-id="${e.id}"><div><b>${esc(e.name)}</b><div class="sub">${esc(e.type)} · Rango ${esc(e.tier)} · Diff. ${esc(e.difficulty)} · ${esc(e.source || "Campagna")}</div></div><span class="chev">›</span></button>`).join("")}</div>`
-        : empty("Nessun ambiente", "Crea luoghi, eventi e attraversamenti con le loro caratteristiche, o cambia i filtri.", "")}`;
+        : empty("Nessun ambiente", "Crea luoghi, eventi e attraversamenti con le loro caratteristiche, o cambia i filtri.", "")}</div>`;
     }
     if (sub === "tabelle") {
       return tabs + `<div class="sechead"><h2>Tabelle casuali</h2><button class="btn small" data-a="newTable">+ Nuova</button></div>
         ${c.tables.length ? `<div class="list">${c.tables.map((t) => `<div class="listrow"><div><b>${esc(t.name)}</b><div class="sub">d${esc(t.die)} · ${t.entries.length} voci</div></div><div class="row gap"><button class="btn small" data-a="rollTable" data-id="${t.id}">Tira</button><button class="icon" data-a="editTable" data-id="${t.id}">✎</button></div></div>`).join("")}</div>`
         : empty("Nessuna tabella", "Incontri casuali, peggioramenti, nomi, bottini: tirali con un tocco.", "")}`;
     }
-    const q = filters.bestQ.toLowerCase();
-    const list = allAdv(c).filter((a) => (!q || findText(a).includes(q)) && (!filters.bestTier || String(a.tier) === filters.bestTier) && (!filters.bestRole || a.role === filters.bestRole) && srcOk(a, filters.bestSrc))
-      .sort((x, y) => (x.tier - y.tier) || x.name.localeCompare(y.name));
+    const hasUmbra = allAdv(c).some((a) => a.umbra);
+    const bf = { q: norm(filters.bestQ.trim()), tier: filters.bestTier, role: filters.bestRole, src: filters.bestSrc, umbra: hasUmbra ? filters.bestUmbra : "" };
+    const list = allAdv(c).filter((a) => advOk(a, bf)).sort(byTierName);
+    const on = [bf.q, bf.tier, bf.role, bf.src, bf.umbra].filter(Boolean).length;
     return tabs + `<div class="sechead"><h2>Avversari</h2><button class="btn small" data-a="newAdv">+ Nuovo</button></div>
       <div class="filters">
         <input type="search" placeholder="Cerca" value="${esc(filters.bestQ)}" data-a="filter" data-k="bestQ">
-        <select data-a="filter" data-k="bestTier"><option value="">Tutti i ranghi</option>${[1, 2, 3, 4].map((t) => `<option ${filters.bestTier == t ? "selected" : ""}>${t}</option>`).join("")}</select>
-        <select data-a="filter" data-k="bestRole"><option value="">Tutti i ruoli</option>${ROLES.map((r) => `<option ${filters.bestRole === r ? "selected" : ""}>${r}</option>`).join("")}</select>
-        <select data-a="filter" data-k="bestSrc">${srcList(c).map(([v, t]) => `<option value="${esc(v)}" ${filters.bestSrc === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+        <select data-a="filter" data-k="bestTier">${tierOpts(filters.bestTier)}</select>
+        <select data-a="filter" data-k="bestRole">${roleOpts(filters.bestRole)}</select>
+        <select data-a="filter" data-k="bestSrc">${optsHtml(srcList(c), filters.bestSrc)}</select>
+        ${hasUmbra ? `<select data-a="filter" data-k="bestUmbra">${optsHtml(UMBRA_OPTS, filters.bestUmbra)}</select>` : ""}
       </div>
-      <p class="sub count">${list.length} avversari</p>
+      <div data-res><p class="sub count">${list.length} ${list.length === 1 ? "avversario" : "avversari"}${on ? ` · <button class="linkbtn" data-a="clearFilters" data-g="best">Azzera filtri</button>` : ""}</p>
       ${list.length ? `<div class="list">${list.map((a) => `<button class="listrow" data-a="viewAdv" data-id="${a.id}"><div><b>${esc(a.name)}</b><div class="sub">${esc(a.role)} · Rango ${esc(a.tier)} · Diff. ${esc(a.difficulty)} · ${esc(a.hp)} PF${a.umbra ? " · Umbra" : ""}${a.srd ? "" : " · ★ " + esc(a.source || "campagna")}</div></div><span class="chev">›</span></button>`).join("")}</div>`
-      : allAdv(c).length ? empty("Nessun risultato", "Prova a cambiare i filtri.", "") : empty("Bestiario vuoto", "Crea i tuoi avversari o importa un pacchetto dal menu.", `<button class="btn" data-a="newAdv">Crea un avversario</button>`)}`;
+      : allAdv(c).length ? empty("Nessun risultato", "Prova a cambiare i filtri.", "") : empty("Bestiario vuoto", "Crea i tuoi avversari o importa un pacchetto dal menu.", `<button class="btn" data-a="newAdv">Crea un avversario</button>`)}</div>`;
   }
 
   // ---- mondo
@@ -826,14 +865,14 @@
     if (sub === "rivedi") return viewReview(c);
     if (sub === "mappa") return viewAtlas(c);
     const nrev = reviewItems(c).length;
-    const q = filters.worldQ.toLowerCase();
-    const list = c.world.filter((w) => (!filters.worldKind || w.kind === filters.worldKind) && (!q || [w.name, w.subtitle, w.tags, w.notes].join(" ").toLowerCase().includes(q)))
+    const q = norm(filters.worldQ.trim());
+    const list = c.world.filter((w) => (!filters.worldKind || w.kind === filters.worldKind) && (!q || norm([w.name, w.subtitle, w.tags, w.notes].join(" ")).includes(q)))
       .sort((a, b) => a.name.localeCompare(b.name));
     return `${nrev ? `<button class="revbar" data-a="go" data-tab="mondo" data-sub="rivedi"><b>${nrev}</b> ${nrev === 1 ? "voce" : "voci"} da confermare<span class="chev">›</span></button>` : ""}<div class="sechead"><h2>Mondo</h2><div class="row gap"><button class="btn small ghost" data-a="go" data-tab="mondo" data-sub="mappa">🗺 Mappa</button><button class="btn small" data-a="newWorld">+ Voce</button></div></div>
       <div class="chips">${[["", "Tutto"]].concat(Object.entries(WORLD_KINDS)).map(([k, v]) => `<button class="chip ${filters.worldKind === k ? "on" : ""}" data-a="worldKind" data-k="${k}">${v}</button>`).join("")}</div>
       <div class="filters"><input type="search" placeholder="Cerca nomi, tag e appunti" value="${esc(filters.worldQ)}" data-a="filter" data-k="worldQ"></div>
-      ${list.length ? `<div class="list">${list.map((w) => `<button class="listrow" data-a="viewWorld" data-id="${w.id}"><div><b>${esc(w.name)}</b>${revTag(w)}<div class="sub">${WORLD_ONE[w.kind] || ""}${w.subtitle ? " · " + esc(w.subtitle) : ""}${w.tags ? " · " + esc(w.tags) : ""}</div></div><span class="chev">›</span></button>`).join("")}</div>`
-      : empty("Niente qui", "PNG, luoghi, fazioni, oggetti e lore della campagna.", "")}`;
+      <div data-res>${list.length ? `<div class="list">${list.map((w) => `<button class="listrow" data-a="viewWorld" data-id="${w.id}"><div><b>${esc(w.name)}</b>${revTag(w)}<div class="sub">${WORLD_ONE[w.kind] || ""}${w.subtitle ? " · " + esc(w.subtitle) : ""}${w.tags ? " · " + esc(w.tags) : ""}</div></div><span class="chev">›</span></button>`).join("")}</div>`
+      : empty("Niente qui", "PNG, luoghi, fazioni, oggetti e lore della campagna.", "")}</div>`;
   }
 
   // ---- diario
@@ -1037,13 +1076,8 @@
   }
 
   function pickAdversary(title, onPick) {
-    const c = C();
-    if (!allAdv(c).length) return toast("Il bestiario è vuoto");
-    const rows = allAdv(c).slice().sort((x, y) => (x.tier - y.tier) || x.name.localeCompare(y.name));
-    openModal(title, `<input type="search" id="pickQ" placeholder="Cerca" class="search">
-      <div class="list" id="pickList">${rows.map((a) => `<button class="listrow" data-a="pick" data-id="${a.id}" data-name="${esc(findText(a))}"><div><b>${esc(a.name)}</b><div class="sub">${esc(a.role)} · Rango ${esc(a.tier)} · ${esc(a.source || "Campagna")}</div></div><span class="chev">+</span></button>`).join("")}</div>`);
     pickAdversary.cb = onPick;
-    $("#pickQ").addEventListener("input", (e) => { const q = e.target.value.toLowerCase(); $$("#pickList .listrow").forEach((r) => { r.hidden = q && !r.dataset.name.includes(q); }); });
+    pickerOpen(title, "", (a) => `<button class="listrow" data-a="pick" data-id="${a.id}"><div><b>${esc(a.name)}</b><div class="sub">${esc(a.role)} · Rango ${esc(a.tier)} · Diff. ${esc(a.difficulty)} · ${esc(a.hp)} PF${a.umbra ? " · Umbra" : ""} · ${esc(a.source || "Campagna")}</div></div><span class="chev">+</span></button>`);
   }
 
   function spawn(c, a, qty, label) {
@@ -1092,7 +1126,10 @@
   const TOK_KEY = "lanterna.tok";
   const SY = { busy: false, timer: null, err: "", conflicts: [], gis: null, client: null, pending: null };
   const syncCfg = () => { S.sync = S.sync || { on: false, clientId: "", base: {}, deleted: [], last: 0, device: "" }; S.sync.base = S.sync.base || {}; S.sync.deleted = S.sync.deleted || []; return S.sync; };
-  const syncOn = () => !!(S.sync && S.sync.on && S.sync.clientId);
+  // Sincronizzazione con Drive disattivata: i dati passano da un dispositivo all'altro con il file di trasferimento.
+  // Il codice resta qui sotto, spento, nel caso serva di nuovo (basta rimettere SYNC_ENABLED = true).
+  const SYNC_ENABLED = false;
+  const syncOn = () => SYNC_ENABLED && !!(S.sync && S.sync.on && S.sync.clientId);
   const deviceName = () => syncCfg().device || (/iphone|ipad/i.test(navigator.userAgent) ? "iPhone/iPad" : /android/i.test(navigator.userAgent) ? (/mobile/i.test(navigator.userAgent) ? "Telefono Android" : "Tablet Android") : "Computer");
   function getTok() { try { const t = JSON.parse(localStorage.getItem(TOK_KEY) || "null"); return t && t.exp > Date.now() + 60e3 ? t.t : null; } catch (_) { return null; } }
   function setTok(t, sec) { try { if (t) localStorage.setItem(TOK_KEY, JSON.stringify({ t, exp: Date.now() + (sec || 3600) * 1000 })); else localStorage.removeItem(TOK_KEY); } catch (_) {} }
@@ -1265,6 +1302,7 @@
     await syncNow({ verbose: verbose !== false });
   }
   function syncPanel() {
+    if (!SYNC_ENABLED) return "";
     const cfg = syncCfg();
     const last = cfg.last ? new Date(cfg.last).toLocaleString("it-IT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "mai";
     return `<h4>Più dispositivi</h4>
@@ -1292,9 +1330,9 @@
       <button class="btn" data-a="newCampaign">+ Nuova campagna</button>
       <h4>Contenuti</h4>
       ${window.UMBRA_PACK ? `<button class="btn ghost" data-a="importPack">Importa il pacchetto Era di Umbra (homebrew)</button>` : ""}
-      <h4>Backup</h4>
-      <p class="sub">I dati sono salvati solo su questo dispositivo. Esporta un backup ogni tanto: se cancelli i dati del browser o cambi telefono, è l'unico modo per non perderli.</p>
-      <div class="row gap wrap"><button class="btn" data-a="exportAll">Esporta tutto</button><button class="btn ghost" data-a="exportCamp">Esporta questa campagna</button><button class="btn ghost" data-a="importFile">Importa backup</button></div>
+      <h4>Trasferimento e backup</h4>
+      <p class="sub">I dati restano solo su questo dispositivo. Per portarli su un altro, per esempio dal computer al telefono, crea il file di trasferimento qui e aprilo dall'altro dispositivo con «Importa». Lo stesso file è anche il tuo backup: fanne uno ogni tanto.</p>
+      <div class="row gap wrap"><button class="btn" data-a="xferOut">Crea il file di trasferimento</button><button class="btn ghost" data-a="importFile">Importa</button><button class="btn ghost" data-a="exportCamp">Esporta solo questa campagna</button></div>
       ${syncPanel()}
       <h4>Regole e contenuti</h4>
       ${check("Regola opzionale: danno pari al doppio della soglia Grave segna 4 PF", "massive", S.settings.massive)}
@@ -1334,7 +1372,98 @@
   const slug = (s) => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "campagna";
   const today = () => new Date().toISOString().slice(0, 10);
 
+  // ---------------------------------------------------------------- trasferimento tra dispositivi
+  // Un file solo con tutto: campagne, impostazioni e mappe (immagine intera, miniatura, segni e nebbia).
+  const XFER = "lanterna-trasferimento";
+  const fmtSize = (n) => n > 1e6 ? (n / 1e6).toLocaleString("it-IT", { maximumFractionDigits: 1 }) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
+  const blobToData = (b) => new Promise((res, rej) => { if (!b) return res(null); const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
+  function dataToBlob(u) {
+    if (!u) return null; const i = u.indexOf(","); const type = (u.slice(5, i).split(";")[0]) || "application/octet-stream";
+    const bin = atob(u.slice(i + 1)); const a = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) a[k] = bin.charCodeAt(k);
+    return new Blob([a], { type });
+  }
+  function stateForExport() { const st = clone(S); delete st.sync; return st; }
+  async function xferOut() {
+    if (!mapsLoaded) await loadMaps();
+    let mapBytes = 0; for (const m of MAPS) { try { const b = await idbGet("blobs", m.id); mapBytes += (b ? b.size : 0) + (m.thumb ? m.thumb.size : 0); } catch (_) {} }
+    const nC = Object.keys(S.campaigns).length; const campBytes = JSON.stringify(stateForExport()).length;
+    openModal("File di trasferimento", `<p>${nC} ${nC === 1 ? "campagna" : "campagne"}${MAPS.length ? ` e ${MAPS.length} ${MAPS.length === 1 ? "mappa" : "mappe"}` : ""}, con le impostazioni.</p>
+      <ol class="sub steps"><li>Crea il file qui.</li><li>Mandalo all'altro dispositivo come preferisci: WhatsApp o Telegram a te stesso, email, Drive, cavo USB.</li><li>Sull'altro dispositivo apri Lanterna e premi «Importa» (nel menu, oppure «Ripristina da un backup» se è appena installata), poi scegli il file.</li></ol>
+      ${MAPS.length ? `<p class="sub">Con le mappe il file pesa circa ${fmtSize(mapBytes * 1.37 + campBytes)}; senza, ${fmtSize(campBytes)}.</p>` : ""}`,
+      { focus: false, extra: `${MAPS.length ? `<button class="btn ghost" data-a="xferMake" data-maps="0">Solo campagne</button>` : ""}<button class="btn primary" data-a="xferMake" data-maps="1">${MAPS.length ? "Tutto, mappe comprese" : "Crea il file"}</button>` });
+  }
+  async function xferMake(withMaps) {
+    toast(withMaps && MAPS.length ? "Preparo il file con le mappe…" : "Preparo il file…");
+    const st = stateForExport();
+    const head = { kind: XFER, v: 1, created: Date.now(), from: deviceName(), campaigns: Object.values(st.campaigns).map((c) => c.name), state: st };
+    const parts = [JSON.stringify(head).slice(0, -1), ',"maps":['];
+    let n = 0;
+    if (withMaps) for (const m of MAPS) {
+      let img = null; try { img = await blobToData(await idbGet("blobs", m.id)); } catch (_) {}
+      if (!img) continue;
+      const meta = Object.assign({}, m); delete meta.thumb;
+      parts.push((n++ ? "," : "") + JSON.stringify({ meta, thumb: await blobToData(m.thumb), img }));
+    }
+    parts.push("]}");
+    const name = `lanterna-${slug(deviceName())}-${today()}.json`;
+    const file = new File(parts, name, { type: "application/json" });
+    closeModal();
+    // sul telefono si può mandare direttamente con il menu Condividi; altrove si scarica
+    if (navigator.canShare && /android|iphone|ipad/i.test(navigator.userAgent)) {
+      try { if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: "Lanterna" }); toast("File pronto"); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+    }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    toast(`Scaricato «${name}» (${fmtSize(file.size)}${n ? `, ${n} mappe` : ""})`);
+  }
+  function xferIn(obj) {
+    const st = obj.state || {}; const camps = Object.values(st.campaigns || {}); const maps = obj.maps || [];
+    const here = Object.keys(S.campaigns).length;
+    const when = obj.created ? new Date(obj.created).toLocaleString("it-IT", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "";
+    openModal("Importa da un altro dispositivo", `<p>Il file ${obj.from ? `viene da <b>${esc(obj.from)}</b>` : ""}${when ? ` ed è del ${esc(when)}` : ""}. Contiene ${camps.length} ${camps.length === 1 ? "campagna" : "campagne"}${maps.length ? ` e ${maps.length} ${maps.length === 1 ? "mappa" : "mappe"}` : ""}:</p>
+      <ul class="sub">${camps.map((c) => `<li>${esc(c.name)} · ${(c.pcs || []).length} PG · ${(c.sessions || []).length} sessioni</li>`).join("")}</ul>
+      ${here ? `<p class="sub"><b>Sostituisci</b> cancella le ${here} campagne e le mappe di questo dispositivo e mette quelle del file: usalo per passare a un nuovo dispositivo. <b>Aggiungi</b> tiene tutto e aggiunge solo le campagne e le mappe che qui mancano.</p>` : ""}`,
+      { focus: false, extra: here ? `<button class="btn ghost" data-a="xferAdd">Aggiungi</button><button class="btn primary" data-a="xferReplace">Sostituisci</button>` : `<button class="btn primary" data-a="xferReplace">Importa tutto</button>` });
+    const putMaps = async (only) => {
+      let k = 0;
+      for (const x of maps) {
+        if (!x || !x.meta || !x.img || (only && !only(x.meta))) continue;
+        const m = Object.assign({}, x.meta, { thumb: dataToBlob(x.thumb) });
+        await idbPut("blobs", dataToBlob(x.img), m.id); await idbPut("maps", m); k++;
+      }
+      return k;
+    };
+    A.xferReplace = async () => {
+      if (here && !confirm(`Sostituire le ${here} campagne e tutte le mappe di questo dispositivo con quelle del file?`)) return;
+      closeModal(); toast("Importo…");
+      try {
+        const keep = S.settings || {};
+        S = migrate(Object.assign(blank(), st)); delete S.sync;
+        // impostazioni legate a questo dispositivo: restano quelle di qui
+        ["wake", "big"].forEach((k) => { if (k in keep) S.settings[k] = keep[k]; });
+        if (!S.activeId || !S.campaigns[S.activeId]) S.activeId = Object.keys(S.campaigns)[0] || null;
+        await idbClear("maps"); await idbClear("blobs");
+        const k = await putMaps();
+        save(true); toast(`Fatto: ${camps.length} ${camps.length === 1 ? "campagna" : "campagne"}${k ? ` e ${k} ${k === 1 ? "mappa" : "mappe"}` : ""}. Ricarico…`);
+        setTimeout(() => { location.hash = ""; location.reload(); }, 900);
+      } catch (e) { toast("Import non riuscito: " + e.message); }
+    };
+    A.xferAdd = async () => {
+      closeModal(); toast("Importo…");
+      try {
+        if (!mapsLoaded) await loadMaps();
+        const tmp = migrate({ campaigns: clone(st.campaigns || {}) }); let added = 0, skipped = 0;
+        Object.values(tmp.campaigns).forEach((c) => { if (S.campaigns[c.id]) { skipped++; return; } S.campaigns[c.id] = c; added++; });
+        if (!S.activeId || !S.campaigns[S.activeId]) S.activeId = Object.keys(S.campaigns)[0];
+        const k = await putMaps((m) => !mapById(m.id));
+        save(true); await loadMaps(); render();
+        toast(`${added} ${added === 1 ? "campagna aggiunta" : "campagne aggiunte"}${skipped ? `, ${skipped} già presenti (saltate)` : ""}${k ? `, ${k} ${k === 1 ? "mappa" : "mappe"}` : ""}`);
+      } catch (e) { toast("Import non riuscito: " + e.message); }
+    };
+  }
+
   function importData(obj) {
+    if (obj && obj.kind === XFER && obj.state) { xferIn(obj); return; }
     if (obj && obj.campaigns) {
       migrate(obj); let n = 0;
       Object.values(obj.campaigns).forEach((c) => { if (S.campaigns[c.id]) c.id = uid(); S.campaigns[c.id] = c; n++; });
@@ -1493,16 +1622,16 @@
     if (sub === "raccolta") return tabs + viewMapLib(c);
     if (sub === "drive") return tabs + viewDrive(c, id);
     if (sub === "cerca") return tabs + viewDriveSearch(c);
-    const q = filters.mapQ.toLowerCase(); const fc = filters.mapCat;
+    const q = norm(filters.mapQ.trim()); const fc = filters.mapCat;
     const scene = c.sceneMaps || [];
-    const list = MAPS.filter((m) => (!fc || (fc === "__scena" ? scene.includes(m.id) : m.cat === fc)) && (!q || [m.name, m.tags, m.place, m.notes, CAT_NAME[m.cat]].join(" ").toLowerCase().includes(q)))
+    const list = MAPS.filter((m) => (!fc || (fc === "__scena" ? scene.includes(m.id) : m.cat === fc)) && (!q || norm([m.name, m.tags, m.place, m.notes, CAT_NAME[m.cat]].join(" ")).includes(q)))
       .sort((a, b) => (scene.includes(b.id) - scene.includes(a.id)) || (b.created - a.created));
     const cats = MAP_CATS.filter(([k]) => MAPS.some((m) => m.cat === k));
     return `${tabs}
       <div class="sechead"><h2>Le mie mappe</h2><button class="btn small" data-a="mapAdd">+ Aggiungi</button></div>
       ${MAPS.length ? `<div class="filters"><input type="search" placeholder="Cerca per nome, tag, luogo" value="${esc(filters.mapQ)}" data-a="filter" data-k="mapQ"></div>
       <div class="chips scrollx">${[["", "Tutte"], ["__scena", `In scena (${scene.length})`]].concat(cats.map(([k, v]) => [k, v])).map(([k, v]) => `<button class="chip ${fc === k ? "on" : ""}" data-a="mapCat" data-k="${k}">${esc(v)}</button>`).join("")}</div>
-      ${list.length ? `<div class="mapgrid">${list.map((m) => mapTile(c, m)).join("")}</div>` : `<p class="sub">Nessuna mappa con questo filtro.</p>`}`
+      <div data-res>${list.length ? `<div class="mapgrid">${list.map((m) => mapTile(c, m)).join("")}</div>` : `<p class="sub">Nessuna mappa con questo filtro.</p>`}</div>`
       : empty("Nessuna mappa sul telefono", "Aggiungi immagini dalla galleria o dai file, oppure prendile dalla Raccolta. Restano sul telefono e funzionano anche offline.", `<div class="row gap center-row"><button class="btn" data-a="mapAdd">Aggiungi dal telefono</button><button class="btn ghost" data-a="go" data-tab="mappe" data-sub="raccolta">Apri la Raccolta</button></div>`)}`;
   }
   function mapTile(c, m) {
@@ -1790,15 +1919,15 @@
     const st = DRV.cache[id];
     if (!st) { driveList(id).then(render).catch((e) => { DRV.err = e.message; render(); }); return `<p class="sub">${DRV.err ? "Errore: " + esc(DRV.err) : "Carico la cartella da Drive…"}</p>${DRV.err ? `<button class="btn" data-a="drvRetry" data-id="${esc(id)}">Riprova</button>` : ""}`; }
     DRV.err = null;
-    const q = filters.drvQ2.toLowerCase(); const grid = filters.drvGrid;
-    const folders = st.filter(isFolder); const imgs = st.filter(isImg).filter((f) => (!q || f.name.toLowerCase().includes(q)) && (grid || !isGridded(f.name)));
+    const q = norm(filters.drvQ2.trim()); const grid = filters.drvGrid;
+    const folders = st.filter(isFolder); const imgs = st.filter(isImg).filter((f) => (!q || norm(f.name).includes(q)) && (grid || !isGridded(f.name)));
     const hiddenGrid = st.filter(isImg).filter((f) => isGridded(f.name)).length;
     const shown = imgs.slice(0, filters.drvLimit);
     return `<div class="row gap wrap buildertop"><button class="chip" data-a="drvBack">‹</button><h2 class="grow one">${esc(DRV.names[id] || (lib().folders.find((f) => f.id === id) || {}).it || "Cartella")}</h2><a class="icon" href="${esc(driveFolderUrl(id))}" target="_blank" rel="noopener">↗</a></div>
       ${folders.length ? `<div class="chips">${folders.map((f) => `<button class="chip" data-a="drvOpen" data-id="${esc(f.id)}">📁 ${esc(f.name)}</button>`).join("")}</div>` : ""}
       ${st.filter(isImg).length ? `<div class="filters"><input type="search" placeholder="Filtra in questa cartella" value="${esc(filters.drvQ2)}" data-a="filter" data-k="drvQ2"></div>
-      <div class="chips">${hiddenGrid ? `<button class="chip ${grid ? "on" : ""}" data-a="drvGrid">${grid ? "Griglia: mostrate" : `Griglia: nascoste (${hiddenGrid})`}</button>` : ""}<span class="sub">${imgs.length} immagini</span></div>
-      ${driveGrid(shown)}${imgs.length > shown.length ? `<button class="btn ghost" data-a="drvMore">Mostra altre ${Math.min(60, imgs.length - shown.length)}</button>` : ""}` : (folders.length ? "" : `<p class="sub">Cartella vuota.</p>`)}`;
+      <div data-res><div class="chips">${hiddenGrid ? `<button class="chip ${grid ? "on" : ""}" data-a="drvGrid">${grid ? "Griglia: mostrate" : `Griglia: nascoste (${hiddenGrid})`}</button>` : ""}<span class="sub">${imgs.length} immagini</span></div>
+      ${driveGrid(shown)}${imgs.length > shown.length ? `<button class="btn ghost" data-a="drvMore">Mostra altre ${Math.min(60, imgs.length - shown.length)}</button>` : ""}</div>` : (folders.length ? "" : `<p class="sub">Cartella vuota.</p>`)}`;
   }
 
   async function buildIndex() {
@@ -2594,7 +2723,9 @@
       try { const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map((r) => r.unregister())); } catch (_) {}
       setTimeout(() => location.reload(), 400); },
     importPack: () => { const n = importPack(C()); save(); closeModal(); render(); toast(n ? `${n} elementi aggiunti` : "Già tutto presente"); },
-    exportAll: () => download(`lanterna-backup-${today()}.json`, S),
+    exportAll: () => download(`lanterna-backup-${today()}.json`, stateForExport()),
+    xferOut: () => xferOut(),
+    xferMake: (el) => xferMake(el.dataset.maps === "1"),
     exportCamp: () => { const c = C(); download(`lanterna-${slug(c.name)}-${today()}.json`, { kind: "lanterna-campaign", version: 1, campaign: c }); },
     importFile: () => $("#fileIn").click(),
 
@@ -2856,6 +2987,8 @@
       withUndo(`«${revName(t, x)}» eliminata`, (c) => { c[REV_COLL[t]] = c[REV_COLL[t]].filter((y) => y.id !== id); }); },
     newWorld: () => worldEditor(null),
     worldKind: (el) => { filters.worldKind = el.dataset.k; render(); },
+    clearFilters: (el) => { const g = el.dataset.g; Object.keys(filters).filter((k) => k.startsWith(g) && typeof filters[k] === "string").forEach((k) => { filters[k] = ""; }); render(); },
+    pkClear: () => { if (pickerOpen.reset) pickerOpen.reset(); },
     viewWorld: (el) => { const w = C().world.find((x) => x.id === el.dataset.id); if (!w) return; richSkip = w.id;
       openModal(w.name, `${reviewBanner("world", w)}<div class="sub">${WORLD_ONE[w.kind] || ""}${w.subtitle ? " · " + esc(w.subtitle) : ""}</div>${w.tags ? `<div class="chips">${w.tags.split(",").map((t) => t.trim()).filter(Boolean).map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}<p class="notes">${rich(w.notes || "Nessun appunto.")}</p>${w.kind === "luogo" ? (() => { const ms = MAPS.filter((m) => (m.place || "").toLowerCase() === w.name.toLowerCase()); return `<h4>Mappe</h4>${mapThumbs(C(), ms, `<p class="sub">Nessuna mappa collegata.</p>`)}<button class="btn small ghost" data-a="mapPickFor" data-for="place" data-id="${w.id}">+ Collega una mappa</button>`; })() : ""}${linksBlock("world", w)}`,
         { focus: false, extra: `${(() => { const n = w.name.toLowerCase(); const a = allAdv(C()).find((x) => { const m = x.name.toLowerCase(); return m === n || m.startsWith(n + ",") || m.startsWith(n + " ("); }); return a ? `<button class="btn ghost" data-a="viewAdv" data-id="${a.id}">Scheda avversario</button>` : ""; })()}${C().atlas && C().atlas.pins && C().atlas.pins[w.id] ? `<button class="btn ghost" data-a="atlasShow" data-id="${w.id}">🗺 Sulla mappa</button>` : C().atlas && w.kind === "luogo" ? `<button class="btn ghost" data-a="atlasPlace" data-id="${w.id}">🗺 Metti sulla mappa</button>` : ""}<button class="btn primary" data-a="editWorld" data-id="${w.id}">Modifica</button>` }); richSkip = null; },
@@ -2942,7 +3075,7 @@
       if (el.dataset.secret) { const x = (c.secrets || []).find((y) => y.id === el.dataset.secret); if (x) x.txt = el.value; }
       clearTimeout(encField.t); encField.t = setTimeout(save, 400); }
     if (el.dataset.sf) { const r = route(); const s = C().sessions.find((x) => x.id === r.id); if (s) { s[el.dataset.sf] = el.value; clearTimeout(encField.t); encField.t = setTimeout(save, 400); } }
-    if (el.dataset.a === "filter") { filters[el.dataset.k] = el.value; const pos = el.selectionStart; render(); const n = $(`[data-a="filter"][data-k="${el.dataset.k}"]`); if (n && n.type === "search") { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
+    if (el.dataset.a === "filter") { filters[el.dataset.k] = el.value; if (el.type === "search" && refreshResults()) return; const pos = el.selectionStart; render(); const n = $(`[data-a="filter"][data-k="${el.dataset.k}"]`); if (n && n.type === "search") { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
   });
   document.addEventListener("change", (e) => {
     const el = e.target;
